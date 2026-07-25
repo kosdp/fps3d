@@ -1,0 +1,14 @@
+# Godot 4+ specific ignores
+.godot/
+
+# Exported builds
+/build/
+/export/
+*.exe
+*.x86_64
+*.pck
+*.zip
+
+# OS / editor noise
+.DS_Store
+*~
