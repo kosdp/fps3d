@@ -19,6 +19,12 @@ signal died
 @export var attack_damage: int = 10
 ## Seconds between attacks (so it doesn't hit every single frame).
 @export var attack_cooldown: float = 1.0
+## How far into the punch animation the fist actually connects, as a fraction
+## of the animation's length. Damage is held back until this point so the
+## player's red pain vignette peaks on the visible impact instead of firing at
+## the start of the wind-up. Expressed as a fraction (rather than a fixed
+## number of seconds) so it stays correct if the animation is ever swapped.
+@export_range(0.0, 1.0) var attack_impact_fraction: float = 0.35
 ## If true, this enemy carries a rifle and shoots the player from range
 ## instead of chasing all the way into melee punching distance.
 @export var is_ranged: bool = false
@@ -39,7 +45,9 @@ signal died
 @export var turn_speed: float = 3.0
 
 const RIFLE_SCENE: PackedScene = preload("res://assets/models/blaster.glb")
-const SWORD_SCENE: PackedScene = preload("res://scenes/sword.tscn")
+
+## The robot model's melee attack animation. ~0.83s long and non-looping.
+const ATTACK_ANIM: String = "Punch"
 
 ## Current health, set from max_health when the scene loads.
 var health: int = 0
@@ -50,16 +58,13 @@ var _dead: bool = false
 var _attack_timer: float = 0.0
 ## Cached reference to the player, found once via the "player" group.
 var _player: Node3D = null
-## This enemy's weapon model: a rifle for ranged enemies, a sword for melee
-## ones. Kept so it can be swung on attack and hidden on death — it's a plain
-## child at a fixed offset rather than being attached to a hand bone, so it
-## does NOT follow the death animation and would otherwise hang in mid-air
-## while the robot collapses under it.
+## The rifle model, only present on ranged enemies (melee ones punch bare-handed).
+## Kept so it can be hidden on death — it's a plain child at a fixed offset
+## rather than being attached to a hand bone, so it does NOT follow the death
+## animation and would otherwise hang in mid-air while the robot collapses
+## under it. Because the model's origin is its muzzle tip (see below), this
+## node's global_position doubles as the muzzle for tracer spawning.
 var _weapon_model: Node3D = null
-## The sword's resting Z rotation, captured once when it's created. Swings
-## tween back to this rather than to whatever the current rotation happens to
-## be, so repeated swings can't drift the sword away from its rest pose.
-var _sword_rest_z: float = 0.0
 ## True once this enemy has been alerted (either by noticing the player
 ## itself, or by another enemy attacking nearby) — once set, it keeps
 ## chasing regardless of detection_range.
@@ -77,38 +82,24 @@ func _ready() -> void:
 	_play_anim("Idle")
 	if is_ranged:
 		_add_rifle_model()
-	else:
-		_add_sword_model()
 
 
 ## Attaches a visible rifle near the robot's side. Not bone-attached to its
 ## arm (that would need a BoneAttachment3D and the exact hand bone name) —
 ## just a fixed offset, which reads fine at this game's scale/stylization.
+##
+## The 180° Y rotation is required: blaster.glb's muzzle tip sits at the model
+## origin and the gun extends *backwards* along +Z to its stock, so its barrel
+## points local -Z. The robot faces its own +Z, so without the flip the rifle
+## would be held pointing behind the robot. With it, the muzzle (the origin,
+## and hence this node's own position) leads at z = 0.8 and the stock trails
+## back to z ≈ -0.1, next to the robot's body.
 func _add_rifle_model() -> void:
 	_weapon_model = RIFLE_SCENE.instantiate()
 	add_child(_weapon_model)
 	_weapon_model.scale = Vector3(0.65, 0.65, 0.65)
-	_weapon_model.position = Vector3(0.4, 1.25, 0.25)
-
-
-## Gives a melee robot the same sword the player carries (scenes/sword.tscn),
-## held at its side. Same fixed-offset-child approach as the rifle above —
-## not bone-attached to its hand, but reads fine at this game's scale.
-##
-## The 90° Y rotation is essential, for two reasons. The blade mesh is wide on
-## its local X (the cutting edges) and thin on its local Z (the flat faces),
-## and the robot faces its own +Z — so at yaw 0 the blade's flats point
-## straight at the player and it reads as a flat shovel, and the swing (which
-## rotates about the sword's local Z) sweeps about the robot's own +Z axis,
-## dragging the blade sideways across its own body. Yawing 90° maps the blade's
-## edge axis onto the robot's ±Z (so the player sees it edge-on) and its swing
-## axis onto the robot's +X (so the swing chops forward, toward the player).
-func _add_sword_model() -> void:
-	_weapon_model = SWORD_SCENE.instantiate()
-	add_child(_weapon_model)
-	_weapon_model.position = Vector3(0.45, 1.0, 0.2)
-	_weapon_model.rotation_degrees = Vector3(25, 90, 0)
-	_sword_rest_z = _weapon_model.rotation.z
+	_weapon_model.position = Vector3(0.35, 1.25, 0.8)
+	_weapon_model.rotation_degrees = Vector3(0, 180, 0)
 
 
 func _physics_process(delta: float) -> void:
@@ -148,7 +139,11 @@ func _physics_process(delta: float) -> void:
 			else:
 				_attack()
 				_attack_timer = attack_cooldown
-		else:
+		elif not _is_attack_anim_playing():
+			# Only drop back to Idle once the punch has actually finished.
+			# The punch is ~0.8s but attack_cooldown is 1.0s, so without this
+			# guard the very next frame after attacking would switch straight
+			# back to Idle and the punch would never be visible.
 			_play_anim("Idle")
 	elif distance <= detection_range or _alerted:
 		# Chase: walk straight toward the player and face them. Once alerted
@@ -172,39 +167,74 @@ func _physics_process(delta: float) -> void:
 	move_and_slide()
 
 
+## Melee attack: a bare-handed punch, using the robot model's own "Punch"
+## animation for the visual.
+##
+## Damage lands partway through the swing rather than immediately (see
+## attack_impact_fraction), so the player's pain vignette lines up with the
+## fist actually connecting. The hit is still guaranteed once the swing starts —
+## backing out of range mid-punch doesn't dodge it.
 func _attack() -> void:
 	_alert_nearby_enemies()
-	_play_anim("Punch")
-	_play_sword_swing()
+	_play_attack_anim()
+
+	var impact_delay: float = _attack_impact_delay()
+	if impact_delay > 0.0:
+		# process_always = false so the timer respects get_tree().paused —
+		# otherwise pausing mid-swing would still land the punch behind the
+		# pause menu.
+		await get_tree().create_timer(impact_delay, false).timeout
+		# This enemy can be killed during its own wind-up.
+		if _dead or _player == null:
+			return
+
 	if _player.has_method("take_damage"):
 		_player.take_damage(attack_damage)
 		print("Enemy attacks player for ", attack_damage)
+		_celebrate_if_player_dead()
+
+
+## Seconds from the start of the punch animation to the moment the fist
+## connects, computed from the animation's actual length.
+func _attack_impact_delay() -> float:
+	if anim == null or not anim.has_animation(ATTACK_ANIM):
+		return 0.0
+	return anim.get_animation(ATTACK_ANIM).length * attack_impact_fraction
 
 
 ## Fires the rifle: always hits when line-of-sight is clear (same
 ## guaranteed-hit simplicity as melee), plus a tracer so it reads as a shot.
 func _ranged_attack() -> void:
 	_alert_nearby_enemies()
-	var forward: Vector3 = global_transform.basis.z
-	var muzzle_pos: Vector3 = global_position + Vector3(0, 1.3, 0) + forward * 0.3
+	# The rifle model's origin IS its muzzle tip (see _add_rifle_model), so the
+	# node's own global position is exactly where the shot should come from.
+	var muzzle_pos: Vector3 = global_position + Vector3(0, 1.3, 0)
+	if _weapon_model != null:
+		muzzle_pos = _weapon_model.global_position
 	var target_pos: Vector3 = _player.global_position + Vector3(0, 0.7, 0)
 	_spawn_tracer(muzzle_pos, target_pos)
 
 	if _player.has_method("take_damage"):
 		_player.take_damage(ranged_damage)
 		print("Enemy shoots player for ", ranged_damage)
+		_celebrate_if_player_dead()
 
 
-## Quick lateral slash on the sword, mirroring the player's own swing
-## (player.gd's _play_sword_swing) so a melee robot reads as actually striking
-## rather than just bumping into the player. No-op for ranged enemies, whose
-## weapon model is a rifle.
-func _play_sword_swing() -> void:
-	if is_ranged or _weapon_model == null:
+## If that attack was the one that finished the player off, gloat with the
+## robot model's "Dance" animation.
+##
+## The player's _die() has already set get_tree().paused = true by the time we
+## get here, which would normally freeze the animation too. So the
+## AnimationPlayer alone is switched to PROCESS_MODE_ALWAYS: the dance keeps
+## playing over the death screen, while this enemy's own _physics_process stays
+## pausable and therefore stops — it can't move, turn or attack while the
+## death menu is up.
+func _celebrate_if_player_dead() -> void:
+	if _dead or _player == null or _player.health > 0:
 		return
-	var tween: Tween = create_tween()
-	tween.tween_property(_weapon_model, "rotation:z", _sword_rest_z + 1.1, 0.08)
-	tween.tween_property(_weapon_model, "rotation:z", _sword_rest_z, 0.12)
+	if anim != null:
+		anim.process_mode = Node.PROCESS_MODE_ALWAYS
+	_play_anim("Dance")
 
 
 ## Rotates gradually toward the player instead of snapping round instantly,
@@ -331,6 +361,27 @@ func _die() -> void:
 	died.emit()
 
 	queue_free()
+
+
+## Starts the punch animation, always from frame 0.
+##
+## Deliberately not _play_anim(): that skips the call when the requested
+## animation is already current, which would silently swallow a second punch
+## if one were thrown before the previous had finished. seek(0, true) forces
+## the restart so every attack visibly swings.
+func _play_attack_anim() -> void:
+	if anim == null or not anim.has_animation(ATTACK_ANIM):
+		return
+	anim.play(ATTACK_ANIM)
+	anim.seek(0.0, true)
+
+
+## True while the punch animation is still running, so the idle animation
+## doesn't cut it short. None of the RobotExpressive animations loop
+## (all `loop_mode == NONE`), so is_playing() reliably goes false when the
+## punch ends rather than staying true forever.
+func _is_attack_anim_playing() -> bool:
+	return anim != null and anim.is_playing() and anim.current_animation == ATTACK_ANIM
 
 
 ## Plays the named animation if it exists and isn't already playing,

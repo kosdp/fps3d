@@ -19,7 +19,7 @@ extends CharacterBody3D
 ## Total shots available. There's no reload yet — once it's gone, it's gone.
 @export var max_ammo: int = 30
 ## Damage dealt to an enemy per sword swing. Matches gun_damage so both
-## weapons take the same number of hits (3) to kill a 30-health enemy.
+## weapons take the same number of hits (5) to kill a 50-health enemy.
 @export var sword_damage: int = 10
 ## How far a sword swing reaches, in metres.
 @export var sword_range: float = 2.5
@@ -164,10 +164,10 @@ func _update_health_ui() -> void:
 
 
 func _die() -> void:
-	# An enemy's died signal now fires 2.5s after its health hits zero (so the
-	# win screen waits for the death animation). That leaves a window where
-	# the player can kill the last enemy and then die — e.g. fall off the
-	# level — before win() runs, which would stack both menus on screen.
+	# An enemy's died signal fires only when its 1.5s death animation ends (so
+	# the win screen waits for it). That leaves a window where the player can
+	# kill the last enemy and then die — e.g. fall off the level — before
+	# win() runs, which would stack both menus on screen.
 	# Whichever outcome lands first wins; the other is ignored.
 	if _game_over:
 		return

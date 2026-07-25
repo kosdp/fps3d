@@ -25,10 +25,11 @@ a swing cooldown. Both deal 10 damage, so either takes 5 hits to destroy a robot
 but with only 30 rounds against 7 robots, you can't finish a run on the blaster alone.
 
 **Enemies.** Robots chase you when they notice you and swivel to face you at a fixed
-turn speed. Five carry swords and strike at melee range; two carry rifles and shoot
+turn speed. Five are unarmed and punch you at close range; two carry rifles and shoot
 from a distance, but only when they have clear line of sight — they won't fire through
 walls or crates. Shooting one, or being attacked by one, alerts every robot within 12m,
-so nearby allies join the fight instead of waiting their turn.
+so nearby allies join the fight instead of waiting their turn. Each robot has 50 health,
+and the one that lands the killing blow on you celebrates with a victory dance.
 
 **Hazards.** You have 100 health, take damage from robot attacks (with a red screen-edge
 vignette on each hit), and die instantly if you fall off the level.

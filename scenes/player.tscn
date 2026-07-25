@@ -26,10 +26,10 @@ mesh = SubResource("CapsuleMesh_1")
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.7, 0)
 
 [node name="Weapon" parent="Camera3D" instance=ExtResource("2_gun")]
-transform = Transform3D(-0.7, 0, 0, 0, 0.7, 0, 0, 0, -0.7, 0.14, -0.2, 0.05)
+transform = Transform3D(0.7, 0, 0, 0, 0.7, 0, 0, 0, 0.7, 0.14, -0.2, -0.9)
 
 [node name="MuzzlePoint" type="Marker3D" parent="Camera3D/Weapon"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.03, 0, 1.39)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.045, 0, -0.05)
 
 [node name="MuzzleLight" type="OmniLight3D" parent="Camera3D/Weapon/MuzzlePoint"]
 light_color = Color(1, 0.65, 0.2, 1)
